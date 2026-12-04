@@ -4,16 +4,10 @@ import { subscribeDevicePush } from './pushManager';
 import {
   Bell, Calendar, Users, ClipboardList, Plus, CheckCircle2,
   Phone, MessageSquare, Car, Cake, Clock, AlertCircle,
-  Search, Trash2, Edit3, LogOut, Copy, Check, Send, RefreshCw
+  Search, Trash2, Edit3, LogOut, Copy, Check, Send, RefreshCw, Contact
 } from 'lucide-react';
 
 // 날짜 계산 유틸
-function toDateStr(d) {
-  if (!d) return '';
-  if (typeof d === 'string') return d.slice(0, 10);
-  return d.toISOString().slice(0, 10);
-}
-
 function diffDays(targetStr, baseStr) {
   if (!targetStr || !baseStr) return null;
   const t = new Date(targetStr + 'T00:00:00').getTime();
@@ -63,6 +57,29 @@ function getBirthdayInfo(birthRaw, baseStr) {
   return { thisYearBday, dDay };
 }
 
+// vCard(.vcf) 파서 (아이폰/구글 연락처 내보내기 파일 지원)
+function parseVcfText(vcfText) {
+  const cards = vcfText.split(/BEGIN:VCARD/i).slice(1);
+  const results = [];
+  for (const card of cards) {
+    const fnMatch = card.match(/^FN(?:;[^:]*)?:(.*)$/m);
+    const telMatch = card.match(/^TEL(?:;[^:]*)?:(.*)$/m);
+    const noteMatch = card.match(/^NOTE(?:;[^:]*)?:(.*)$/m);
+    const bdayMatch = card.match(/^BDAY(?:;[^:]*)?:(.*)$/m);
+    if (fnMatch) {
+      const rawName = fnMatch[1].trim();
+      const rawPhone = telMatch ? telMatch[1].replace(/[^0-9+]/g, '').replace(/^\+82/, '0') : '';
+      const formattedPhone = rawPhone.length === 11
+        ? `${rawPhone.slice(0, 3)}-${rawPhone.slice(3, 7)}-${rawPhone.slice(7)}`
+        : rawPhone;
+      const note = noteMatch ? noteMatch[1].replace(/\\n/g, ' ').trim() : '';
+      const bday = bdayMatch ? bdayMatch[1].replace(/[^0-9]/g, '').slice(0, 8) : '';
+      results.push({ rawName, phone: formattedPhone, note, birth: bday });
+    }
+  }
+  return results;
+}
+
 export default function App() {
   const [session, setSession] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -88,6 +105,14 @@ export default function App() {
   const [smsTarget, setSmsTarget] = useState(null);
   const [smsType, setSmsType] = useState('안부');
   const [copiedSms, setCopiedSms] = useState(false);
+
+  // 연락처 일괄 가져오기 모달 상태
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [filterKeyword, setFilterKeyword] = useState('고객님');
+  const [stripKeyword, setStripKeyword] = useState(true);
+  const [pasteText, setPasteText] = useState('');
+  const [parsedContacts, setParsedContacts] = useState([]);
+  const [importing, setImporting] = useState(false);
 
   const showToast = (msg) => {
     setToast(msg);
@@ -142,6 +167,116 @@ export default function App() {
     }
   };
 
+  // [안드로이드] 기기 기본 연락처 선택창 직접 열기
+  const handleAndroidContactPicker = async () => {
+    if (!('contacts' in navigator && 'ContactsManager' in window)) {
+      alert('현재 브라우저(아이폰 Safari 등)에서는 주소록 직접 열기가 제한됩니다.\n아래 [아이폰 단축어 붙여넣기] 또는 [.vcf 파일 선택]을 이용해 주세요!');
+      return;
+    }
+    try {
+      const contacts = await navigator.contacts.select(['name', 'tel'], { multiple: true });
+      const mapped = contacts.map((c) => {
+        const rawName = (c.name && c.name[0]) || '';
+        const rawTel = (c.tel && c.tel[0]) ? c.tel[0].replace(/[^0-9]/g, '') : '';
+        const phone = rawTel.length === 11
+          ? `${rawTel.slice(0, 3)}-${rawTel.slice(3, 7)}-${rawTel.slice(7)}`
+          : rawTel;
+        return { rawName, phone, note: '', birth: '' };
+      });
+      applyKeywordFilter(mapped);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  // [아이폰/PC] .vcf 파일 업로드 처리
+  const handleVcfFileUpload = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const list = parseVcfText(ev.target.result || '');
+      applyKeywordFilter(list);
+    };
+    reader.readAsText(file, 'utf-8');
+  };
+
+  // [아이폰 단축어] 복사한 텍스트("홍길동 고객님 / 010-1234-5678") 파싱
+  const handleParsePastedText = () => {
+    if (!pasteText.trim()) return;
+    const lines = pasteText.split('\n').map((l) => l.trim()).filter(Boolean);
+    const list = lines.map((line) => {
+      const parts = line.split(/[\/|,|\t]/).map((p) => p.trim());
+      const rawName = parts[0] || '';
+      const rawTel = (parts[1] || '').replace(/[^0-9]/g, '');
+      const phone = rawTel.length === 11
+        ? `${rawTel.slice(0, 3)}-${rawTel.slice(3, 7)}-${rawTel.slice(7)}`
+        : (parts[1] || '');
+      return { rawName, phone, note: parts[2] || '', birth: '' };
+    });
+    applyKeywordFilter(list);
+  };
+
+  // 특정 단어 필터링 및 중복 제거 공통 함수
+  const applyKeywordFilter = (rawList) => {
+    const kw = filterKeyword.trim();
+    const existingPhones = new Set(customers.map((c) => (c.phone || '').replace(/[^0-9]/g, '')).filter(Boolean));
+    const existingNames = new Set(customers.map((c) => c.name.trim()));
+
+    const filtered = rawList
+      .filter((item) => !kw || item.rawName.includes(kw))
+      .map((item) => {
+        let cleanName = item.rawName;
+        if (stripKeyword && kw) {
+          cleanName = cleanName.replaceAll(kw, '').trim();
+        }
+        const cleanPhoneDigits = item.phone.replace(/[^0-9]/g, '');
+        const isDuplicate =
+          (cleanPhoneDigits && existingPhones.has(cleanPhoneDigits)) ||
+          existingNames.has(cleanName);
+        return { ...item, cleanName: cleanName || item.rawName, isDuplicate, selected: !isDuplicate };
+      });
+
+    setParsedContacts(filtered);
+    if (filtered.length === 0) {
+      alert(`'${kw}' 단어가 포함된 연락처를 찾지 못했습니다.`);
+    }
+  };
+
+  // 필터링된 연락처 DB 일괄 저장
+  const handleConfirmBatchImport = async () => {
+    const targets = parsedContacts.filter((c) => c.selected);
+    if (targets.length === 0) return;
+
+    setImporting(true);
+    let nextNum = customers.length + 1;
+    const rows = targets.map((t) => {
+      const code = `C${String(nextNum++).padStart(3, '0')}`;
+      return {
+        user_id: session.user.id,
+        manage_code: code,
+        status: '미체결',
+        name: t.cleanName,
+        phone: t.phone,
+        birth_raw: t.birth || null,
+        family_note: t.note || null,
+        last_contact_date: baseDate,
+      };
+    });
+
+    const { error } = await supabase.from('customers').insert(rows);
+    setImporting(false);
+    if (error) {
+      alert('일괄 등록 중 오류: ' + error.message);
+    } else {
+      showToast(`🎉 총 ${rows.length}명의 고객이 일괄 등록되었습니다!`);
+      setShowImportModal(false);
+      setParsedContacts([]);
+      setPasteText('');
+      fetchAllData();
+    }
+  };
+
   // 오늘의 비서 실시간 계산
   const dashboardData = useMemo(() => {
     const carExpiring = [];
@@ -150,7 +285,6 @@ export default function App() {
     const staleContacts = [];
 
     customers.forEach((c) => {
-      // 1. 자동차보험 만기 30일 내
       if (c.car_expiry_date) {
         const dDay = diffDays(c.car_expiry_date, baseDate);
         if (dDay !== null && dDay >= 0 && dDay <= 30) {
@@ -158,13 +292,11 @@ export default function App() {
         }
       }
 
-      // 2. 생일 14일 내
       const bInfo = getBirthdayInfo(c.birth_raw, baseDate);
       if (bInfo && bInfo.dDay >= 0 && bInfo.dDay <= 14) {
         birthdays.push({ ...c, ...bInfo });
       }
 
-      // 3. 3개월 안부 / LMS 1년 재동의 / 6개월 보장요약
       if (c.contract_date) {
         const d3m = addMonthsStr(c.contract_date, 3);
         const diff3 = diffDays(d3m, baseDate);
@@ -188,7 +320,6 @@ export default function App() {
         }
       }
 
-      // 4. 30일 경과 미접촉
       if (c.last_contact_date) {
         const elapsed = diffDays(baseDate, c.last_contact_date);
         if (elapsed !== null && elapsed >= 30) {
@@ -197,7 +328,6 @@ export default function App() {
       }
     });
 
-    // 5. 금주(3일 이내 + 지연) 후속 Action Item
     const urgentTodos = consultations
       .filter((t) => !t.is_completed && t.due_date)
       .map((t) => ({ ...t, dDay: diffDays(t.due_date, baseDate) }))
@@ -207,7 +337,6 @@ export default function App() {
     return { carExpiring, birthdays, reminders, staleContacts, urgentTodos };
   }, [customers, consultations, baseDate]);
 
-  // 원클릭 접촉 완료 처리
   const markContactToday = async (customerId, customerName) => {
     const { error } = await supabase
       .from('customers')
@@ -219,7 +348,6 @@ export default function App() {
     }
   };
 
-  // 투두 완료 토글
   const toggleTodoComplete = async (todo) => {
     const { error } = await supabase
       .from('consultations')
@@ -231,7 +359,6 @@ export default function App() {
     }
   };
 
-  // 고객 저장 (신규/수정)
   const handleSaveCustomer = async (e) => {
     e.preventDefault();
     const form = new FormData(e.target);
@@ -271,7 +398,6 @@ export default function App() {
     fetchAllData();
   };
 
-  // 상담/투두 저장
   const handleSaveTodo = async (e) => {
     e.preventDefault();
     const form = new FormData(e.target);
@@ -299,21 +425,15 @@ export default function App() {
     fetchAllData();
   };
 
-  // 맞춤 안내 문자 생성
   const getSmsText = () => {
     if (!smsTarget) return '';
     const n = smsTarget.name;
     const templates = {
-      생일: `안녕하세요 ${n}님! 한화손해보험 담당자입니다 🎂
-소중한 생일을 진심으로 축하드립니다. 늘 건강하시고 행복한 일들만 가득하시길 응원하겠습니다!`,
-      안부: `안녕하세요 ${n}님, 한화손해보험 담당자입니다 😊
-일교차가 큰 요즘 건강은 잘 챙기고 계신가요? 가입하신 보험 보장 내용이나 병원비 청구하실 내역이 있으시면 언제든 편하게 연락 주세요!`,
-      보장요약: `안녕하세요 ${n}님, 한화손해보험 담당자입니다 📋
-고객님께서 가입하신 보험의 핵심 보장 내역을 한눈에 보실 수 있도록 정리해 드립니다. 궁금하신 점은 언제든 말씀해 주세요!`,
-      자차만기: `안녕하세요 ${n}님, 한화손해보험 담당자입니다 🚗
-고객님 자동차보험 만기일(${smsTarget.car_expiry_date || '예정'})이 다가오고 있습니다. 다이렉트 전 보험사 비교견적으로 가장 유리한 조건 안내해 드리겠습니다!`,
-      LMS동의: `안녕하세요 ${n}님, 한화손해보험 담당자입니다 🔔
-법정 개인정보 및 마케팅 수신동의 1년 갱신 시점이 도래하여 안내드립니다. 앞으로도 유용한 보장 점검과 청구 안내를 빠짐없이 챙겨드리겠습니다.`,
+      생일: `안녕하세요 ${n}님! 한화손해보험 담당자입니다 🎂\n소중한 생일을 진심으로 축하드립니다. 늘 건강하시고 행복한 일들만 가득하시길 응원하겠습니다!`,
+      안부: `안녕하세요 ${n}님, 한화손해보험 담당자입니다 😊\n일교차가 큰 요즘 건강은 잘 챙기고 계신가요? 가입하신 보험 보장 내용이나 병원비 청구하실 내역이 있으시면 언제든 편하게 연락 주세요!`,
+      보장요약: `안녕하세요 ${n}님, 한화손해보험 담당자입니다 📋\n고객님께서 가입하신 보험의 핵심 보장 내역을 한눈에 보실 수 있도록 정리해 드립니다. 궁금하신 점은 언제든 말씀해 주세요!`,
+      자차만기: `안녕하세요 ${n}님, 한화손해보험 담당자입니다 🚗\n고객님 자동차보험 만기일(${smsTarget.car_expiry_date || '예정'})이 다가오고 있습니다. 다이렉트 전 보험사 비교견적으로 가장 유리한 조건 안내해 드리겠습니다!`,
+      LMS동의: `안녕하세요 ${n}님, 한화손해보험 담당자입니다 🔔\n법정 개인정보 및 마케팅 수신동의 1년 갱신 시점이 도래하여 안내드립니다. 앞으로도 유용한 보장 점검과 청구 안내를 빠짐없이 챙겨드리겠습니다.`,
     };
     return templates[smsType] || templates.안부;
   };
@@ -322,7 +442,6 @@ export default function App() {
     return <div className="min-h-screen flex items-center justify-center bg-slate-900 text-white">로딩 중...</div>;
   }
 
-  // 로그인 / 회원가입 화면
   if (!session) {
     return (
       <div className="min-h-screen bg-slate-900 flex items-center justify-center p-4">
@@ -388,14 +507,12 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 pb-24">
-      {/* 토스트 알림 */}
       {toast && (
         <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-sm font-semibold px-5 py-3 rounded-full shadow-xl">
           {toast}
         </div>
       )}
 
-      {/* 상단 헤더 */}
       <header className="bg-slate-900 text-white sticky top-0 z-30 shadow-md">
         <div className="max-w-5xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -428,7 +545,6 @@ export default function App() {
           </div>
         </div>
 
-        {/* 기준일자 컨트롤 바 */}
         <div className="bg-slate-800/90 border-t border-slate-700/70">
           <div className="max-w-5xl mx-auto px-4 py-2 flex items-center justify-between text-xs">
             <div className="flex items-center gap-2">
@@ -446,11 +562,9 @@ export default function App() {
         </div>
       </header>
 
-      {/* 메인 콘텐츠 */}
       <main className="max-w-5xl mx-auto px-4 pt-5 space-y-6">
         {activeTab === 'dashboard' && (
           <>
-            {/* 5대 KPI 요약 카드 */}
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
               <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
                 <div className="flex items-center justify-between text-rose-600 mb-1">
@@ -498,7 +612,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* 섹션 1: 금주 실행할 상담 후속 Action Item */}
             <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
               <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
                 <h2 className="font-bold text-sm flex items-center gap-2">
@@ -540,9 +653,7 @@ export default function App() {
               </div>
             </section>
 
-            {/* 섹션 2: 생일 축하 & 자차 만기 도래 */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {/* 생일 축하 */}
               <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                 <div className="px-5 py-3 bg-amber-50 border-b border-amber-100 font-bold text-sm text-amber-900 flex items-center gap-2">
                   <Cake className="w-4 h-4 text-amber-500" />
@@ -575,7 +686,6 @@ export default function App() {
                 </div>
               </section>
 
-              {/* 자동차보험 만기 */}
               <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                 <div className="px-5 py-3 bg-blue-50 border-b border-blue-100 font-bold text-sm text-blue-900 flex items-center gap-2">
                   <Car className="w-4 h-4 text-blue-600" />
@@ -609,7 +719,6 @@ export default function App() {
               </section>
             </div>
 
-            {/* 섹션 4: 법정/정기 리마인드 & 30일 미접촉 */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                 <div className="px-5 py-3 bg-emerald-50 border-b border-emerald-100 font-bold text-sm text-emerald-900 flex items-center gap-2">
@@ -703,18 +812,26 @@ export default function App() {
                   <option value="미체결">미체결</option>
                 </select>
               </div>
-              <button
-                onClick={() => { setEditingCustomer(null); setShowCustomerModal(true); }}
-                className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-sm font-bold shadow"
-              >
-                <Plus className="w-4 h-4" /> 신규 고객 등록
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => { setParsedContacts([]); setShowImportModal(true); }}
+                  className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold shadow"
+                >
+                  <Contact className="w-4 h-4 text-orange-400" /> 연락처 일괄 가져오기
+                </button>
+                <button
+                  onClick={() => { setEditingCustomer(null); setShowCustomerModal(true); }}
+                  className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-sm font-bold shadow"
+                >
+                  <Plus className="w-4 h-4" /> 신규 등록
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {filteredCustomers.length === 0 ? (
                 <div className="col-span-2 bg-white p-10 rounded-2xl border border-slate-200 text-center text-slate-400 text-sm">
-                  등록된 고객이 없습니다. 우측 상단 [신규 고객 등록] 버튼으로 첫 고객을 추가해 보세요!
+                  등록된 고객이 없습니다. [연락처 일괄 가져오기] 또는 [신규 등록]으로 추가해 보세요!
                 </div>
               ) : (
                 filteredCustomers.map((c) => (
@@ -833,7 +950,7 @@ export default function App() {
         )}
       </main>
 
-      {/* 하단 모바일 네비게이션 바 */}
+      {/* 하단 네비게이션 */}
       <nav className="fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 z-30">
         <div className="max-w-5xl mx-auto grid grid-cols-3">
           <button
@@ -859,6 +976,133 @@ export default function App() {
           </button>
         </div>
       </nav>
+
+      {/* 연락처 일괄 가져오기 모달 (아이폰 + 안드로이드 겸용) */}
+      {showImportModal && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-3xl w-full max-w-lg p-6 space-y-4 my-8">
+            <h3 className="font-extrabold text-lg text-slate-900 flex items-center gap-2">
+              <Contact className="w-5 h-5 text-orange-500" />
+              연락처에서 특정 단어 포함 고객 일괄 등록
+            </h3>
+
+            {/* 필터 조건 설정 */}
+            <div className="bg-slate-50 p-3.5 rounded-2xl space-y-2.5 text-sm">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-bold text-slate-700">포함할 단어 (키워드):</label>
+                <input
+                  type="text"
+                  value={filterKeyword}
+                  onChange={(e) => setFilterKeyword(e.target.value)}
+                  placeholder="예: 고객님"
+                  className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white font-bold text-orange-600 w-36 text-right"
+                />
+              </div>
+              <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={stripKeyword}
+                  onChange={(e) => setStripKeyword(e.target.checked)}
+                  className="rounded text-orange-500"
+                />
+                <span>등록할 때 이름에서 <strong>'{filterKeyword}'</strong> 글자는 자동으로 떼고 이름만 저장 (예: 홍길동 고객님 → 홍길동)</span>
+              </label>
+            </div>
+
+            {/* 방법 1: 안드로이드 직접 선택 */}
+            <div className="space-y-1.5">
+              <p className="text-xs font-bold text-slate-700">방법 ① 갤럭시(안드로이드) 사용자 — 주소록 바로 열기</p>
+              <button
+                type="button"
+                onClick={handleAndroidContactPicker}
+                className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+              >
+                📱 휴대폰 연락처 창 열어서 선택하기
+              </button>
+            </div>
+
+            {/* 방법 2: 아이폰 단축어 복사 텍스트 붙여넣기 */}
+            <div className="space-y-1.5 pt-2 border-t border-slate-100">
+              <p className="text-xs font-bold text-slate-700">방법 ② 아이폰(iOS) 사용자 — 단축어 복사 텍스트 붙여넣기</p>
+              <textarea
+                rows={3}
+                value={pasteText}
+                onChange={(e) => setPasteText(e.target.value)}
+                placeholder="아이폰 단축어로 복사한 연락처 목록을 여기에 붙여넣으세요.&#10;예: 홍길동 고객님 / 010-1234-5678"
+                className="w-full p-3 rounded-xl border border-slate-200 text-xs"
+              />
+              <button
+                type="button"
+                onClick={handleParsePastedText}
+                className="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold"
+              >
+                붙여넣은 목록에서 '{filterKeyword}' 추출하기
+              </button>
+            </div>
+
+            {/* 방법 3: .vcf 연락처 파일 업로드 */}
+            <div className="space-y-1.5 pt-2 border-t border-slate-100">
+              <p className="text-xs font-bold text-slate-700">방법 ③ 아이폰·PC 공통 — 연락처 내보내기(.vcf) 파일 선택</p>
+              <input
+                type="file"
+                accept=".vcf,text/vcard"
+                onChange={handleVcfFileUpload}
+                className="block w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-orange-50 file:text-orange-700"
+              />
+            </div>
+
+            {/* 추출 결과 미리보기 및 일괄 저장 */}
+            {parsedContacts.length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-slate-200">
+                <div className="flex items-center justify-between text-xs font-bold">
+                  <span className="text-slate-700">추출된 고객 ({parsedContacts.filter(c => c.selected).length}명 선택됨)</span>
+                  <span className="text-slate-400">기존 등록 고객 자동 제외됨</span>
+                </div>
+                <div className="max-h-40 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl">
+                  {parsedContacts.map((item, idx) => (
+                    <label key={idx} className="flex items-center justify-between px-3 py-2 text-xs hover:bg-slate-50 cursor-pointer">
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={item.selected}
+                          onChange={() => {
+                            const copy = [...parsedContacts];
+                            copy[idx].selected = !copy[idx].selected;
+                            setParsedContacts(copy);
+                          }}
+                        />
+                        <span className="font-bold text-slate-900">{item.cleanName}</span>
+                        <span className="text-slate-500">{item.phone}</span>
+                      </div>
+                      {item.isDuplicate && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200 text-slate-600">이미 등록됨</span>
+                      )}
+                    </label>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  disabled={importing}
+                  onClick={handleConfirmBatchImport}
+                  className="w-full py-3 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-sm font-bold shadow"
+                >
+                  {importing ? '저장 중...' : `선택한 ${parsedContacts.filter(c => c.selected).length}명 한 번에 등록하기`}
+                </button>
+              </div>
+            )}
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => setShowImportModal(false)}
+                className="px-4 py-2 rounded-xl bg-slate-100 text-xs font-bold text-slate-600"
+              >
+                닫기
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 고객 등록/수정 모달 */}
       {showCustomerModal && (
