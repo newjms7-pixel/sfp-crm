@@ -4,7 +4,7 @@ import { subscribeDevicePush } from './pushManager';
 import {
   Bell, Calendar, Users, ClipboardList, Plus, CheckCircle2,
   Phone, MessageSquare, Car, Cake, Clock, AlertCircle,
-  Search, Trash2, Edit3, LogOut, Copy, Check, Send, RefreshCw, Contact
+  Search, Trash2, Edit3, LogOut, Copy, Check, Send, RefreshCw, Contact, Sparkles, UserCheck
 } from 'lucide-react';
 
 // 날짜 계산 유틸
@@ -167,10 +167,10 @@ export default function App() {
     }
   };
 
-  // [안드로이드] 기기 기본 연락처 선택창 직접 열기 (크롬 반환 형식 완벽 호환)
-  const handleAndroidContactPicker = async () => {
+  // 기기 연락처 선택창 호출 공통 함수 (mode: 'keyword' | 'manual')
+  const openDeviceContacts = async (mode) => {
     if (!('contacts' in navigator && 'ContactsManager' in window)) {
-      alert('현재 브라우저에서는 주소록 직접 열기가 지원되지 않습니다.\n\n[해결 방법]\n1. Google Chrome 앱에서 직접 주소를 열어 시도하거나\n2. 아래 [방법 ③ .vcf 파일 선택]을 이용해 주세요!');
+      alert('현재 브라우저(아이폰 Safari 등)에서는 주소록 직접 열기가 제한됩니다.\n아래 [방법 ② 아이폰 단축어] 또는 [방법 ③ .vcf 파일 선택]을 이용해 주세요!');
       return;
     }
     try {
@@ -200,27 +200,28 @@ export default function App() {
           : rawTel;
 
         return {
-          rawName: rawName.trim() || `미상연락처_${idx + 1}`,
+          rawName: rawName.trim() || `이름없음_${idx + 1}`,
           phone,
           note: '',
           birth: '',
         };
       });
 
-      applyKeywordFilter(mapped);
+      // manual 모드면 키워드 필터 없이 선택한 전원 그대로 통과
+      processContactList(mapped, mode === 'keyword');
     } catch (err) {
       alert('연락처 불러오기 오류: ' + err.message);
     }
   };
 
-  // [아이폰/PC] .vcf 파일 업로드 처리
+  // [아이폰/PC] .vcf 파일 업로드 처리 (키워드 필터 자동 적용)
   const handleVcfFileUpload = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onload = (ev) => {
       const list = parseVcfText(ev.target.result || '');
-      applyKeywordFilter(list);
+      processContactList(list, true);
     };
     reader.readAsText(file, 'utf-8');
   };
@@ -238,18 +239,18 @@ export default function App() {
         : (parts[1] || '');
       return { rawName, phone, note: parts[2] || '', birth: '' };
     });
-    applyKeywordFilter(list);
+    processContactList(list, true);
   };
 
-  // 특정 단어 필터링 및 중복 제거 공통 함수
-  const applyKeywordFilter = (rawList) => {
+  // 연락처 리스트 가공 및 중복 체크 (useKeywordFilter: true면 키워드 필터 적용, false면 수동 전원 통과)
+  const processContactList = (rawList, useKeywordFilter) => {
     const kw = filterKeyword.trim();
     const existingPhones = new Set(customers.map((c) => (c.phone || '').replace(/[^0-9]/g, '')).filter(Boolean));
     const existingNames = new Set(customers.map((c) => c.name.trim()));
 
     const filtered = rawList
       .filter((item) => {
-        if (!kw) return true;
+        if (!useKeywordFilter || !kw) return true;
         return item.rawName.replace(/\s+/g, '').includes(kw.replace(/\s+/g, ''));
       })
       .map((item) => {
@@ -266,7 +267,7 @@ export default function App() {
 
     setParsedContacts(filtered);
     if (filtered.length === 0) {
-      alert(`선택한 ${rawList.length}건 중 '${kw || '전체'}' 조건에 맞는 연락처를 찾지 못했습니다.`);
+      alert(`가져온 ${rawList.length}건 중 '${kw}' 단어가 포함된 연락처가 없습니다.\n직접 고른 연락처를 그대로 넣으려면 [수동 선택] 버튼을 이용해 주세요.`);
     }
   };
 
@@ -759,4 +760,578 @@ export default function App() {
                     dashboardData.reminders.map((r, idx) => (
                       <div key={`${r.id}-${idx}`} className="p-4 flex items-center justify-between gap-2">
                         <div>
-                          <div className="flex items-center gap-2 flex
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-slate-900">{r.name}</span>
+                            <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">
+                              {r.remindType} ({r.targetDate})
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-500 mt-0.5">{r.guide}</p>
+                        </div>
+                        <button
+                          onClick={() => markContactToday(r.id, r.name)}
+                          className="px-2.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold shrink-0"
+                        >
+                          터치완료
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </section>
+
+              <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <div className="px-5 py-3 bg-purple-50 border-b border-purple-100 font-bold text-sm text-purple-900 flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-purple-600" />
+                  5. 마지막 접촉 후 30일 경과 고객
+                </div>
+                <div className="divide-y divide-slate-100">
+                  {dashboardData.staleContacts.length === 0 ? (
+                    <p className="p-5 text-center text-xs text-slate-400">30일 이상 미접촉 고객이 없습니다.</p>
+                  ) : (
+                    dashboardData.staleContacts.map((s) => (
+                      <div key={s.id} className="p-4 flex items-center justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-slate-900">{s.name}</span>
+                            <span className="text-[11px] px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 font-bold">
+                              {s.elapsed}일 경과
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-500 mt-0.5">마지막 접촉: {s.last_contact_date}</p>
+                        </div>
+                        <button
+                          onClick={() => markContactToday(s.id, s.name)}
+                          className="px-2.5 py-1.5 rounded-xl bg-purple-600 text-white text-xs font-bold shrink-0"
+                        >
+                          오늘접촉
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </section>
+            </div>
+          </>
+        )}
+
+        {/* 고객 마스터 DB 탭 */}
+        {activeTab === 'customers' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 flex-1 min-w-[240px]">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    placeholder="이름, 연락처, 주소, 병력 검색..."
+                    className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white border border-slate-200 text-sm"
+                  />
+                </div>
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  className="px-3 py-2.5 rounded-xl bg-white border border-slate-200 text-sm font-semibold"
+                >
+                  <option value="전체">전체 ({customers.length})</option>
+                  <option value="체결">체결</option>
+                  <option value="미체결">미체결</option>
+                </select>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => { setParsedContacts([]); setShowImportModal(true); }}
+                  className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold shadow"
+                >
+                  <Contact className="w-4 h-4 text-orange-400" /> 연락처 가져오기
+                </button>
+                <button
+                  onClick={() => { setEditingCustomer(null); setShowCustomerModal(true); }}
+                  className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-sm font-bold shadow"
+                >
+                  <Plus className="w-4 h-4" /> 신규 등록
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {filteredCustomers.length === 0 ? (
+                <div className="col-span-2 bg-white p-10 rounded-2xl border border-slate-200 text-center text-slate-400 text-sm">
+                  등록된 고객이 없습니다. [연락처 가져오기] 또는 [신규 등록]으로 추가해 보세요!
+                </div>
+              ) : (
+                filteredCustomers.map((c) => (
+                  <div key={c.id} className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-2.5">
+                    <div className="flex items-start justify-between">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-mono text-slate-400">{c.manage_code}</span>
+                          <span className="font-extrabold text-base text-slate-900">{c.name}</span>
+                          <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${c.status === '체결' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
+                            {c.status}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          {c.phone || '연락처 미등록'} · 생일: {c.birth_raw || '-'}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        {c.phone && (
+                          <a href={`tel:${c.phone}`} className="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700">
+                            <Phone className="w-3.5 h-3.5" />
+                          </a>
+                        )}
+                        <button
+                          onClick={() => { setSmsTarget(c); setSmsType('안부'); }}
+                          className="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700"
+                        >
+                          <MessageSquare className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => { setEditingCustomer(c); setShowCustomerModal(true); }}
+                          className="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => handleDeleteCustomer(c.id, c.name)}
+                          className="p-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {(c.medical_history || c.family_note) && (
+                      <div className="text-xs bg-slate-50 p-2.5 rounded-xl space-y-1">
+                        {c.medical_history && <p className="text-rose-700 font-medium">🩺 병력: {c.medical_history}</p>}
+                        {c.family_note && <p className="text-slate-600">👨‍👩‍👧 가족/성향: {c.family_note}</p>}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 gap-1.5 text-[11px] text-slate-500 pt-1 border-t border-slate-100">
+                      <div>계약일: <strong className="text-slate-700">{c.contract_date || '-'}</strong></div>
+                      <div>자차만기: <strong className="text-slate-700">{c.car_expiry_date || '-'}</strong></div>
+                      <div>LMS동의: <strong className="text-slate-700">{c.lms_consent_date || '-'}</strong></div>
+                      <div>최근접촉: <strong className="text-slate-700">{c.last_contact_date || '-'}</strong></div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* 상담 및 투두 이력 탭 */}
+        {activeTab === 'todos' && (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="font-extrabold text-base text-slate-900">상담 및 후속 투두 전체 이력 ({consultations.length}건)</h2>
+              <button
+                onClick={() => setShowTodoModal(true)}
+                className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-sm font-bold shadow"
+              >
+                <Plus className="w-4 h-4" /> 상담/투두 기록
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              {consultations.length === 0 ? (
+                <div className="bg-white p-10 rounded-2xl border border-slate-200 text-center text-slate-400 text-sm">
+                  아직 기록된 상담 이력이 없습니다.
+                </div>
+              ) : (
+                consultations.map((t) => (
+                  <div
+                    key={t.id}
+                    className={`bg-white p-4 rounded-2xl border transition flex items-start justify-between gap-3 ${t.is_completed ? 'border-slate-100 opacity-60' : 'border-slate-200 shadow-sm'}`}
+                  >
+                    <div className="flex items-start gap-3">
+                      <button
+                        onClick={() => toggleTodoComplete(t)}
+                        className={`mt-0.5 ${t.is_completed ? 'text-emerald-600' : 'text-slate-300 hover:text-emerald-600'}`}
+                      >
+                        <CheckCircle2 className="w-5 h-5" />
+                      </button>
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-extrabold text-slate-900">{t.customer_name}</span>
+                          <span className="text-xs px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold">{t.consult_type}</span>
+                          <span className="text-xs text-slate-400">상담일: {t.consult_date}</span>
+                          {t.due_date && (
+                            <span className="text-xs font-bold text-orange-600">실행예정: {t.due_date}</span>
+                          )}
+                        </div>
+                        <p className={`text-sm font-bold mt-1 ${t.is_completed ? 'line-through text-slate-400' : 'text-slate-800'}`}>
+                          👉 {t.action_item}
+                        </p>
+                        {t.notes && <p className="text-xs text-slate-500 mt-1">{t.notes}</p>}
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* 하단 네비게이션 */}
+      <nav className="fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 z-30">
+        <div className="max-w-5xl mx-auto grid grid-cols-3">
+          <button
+            onClick={() => setActiveTab('dashboard')}
+            className={`py-3 flex flex-col items-center gap-1 text-xs font-bold ${activeTab === 'dashboard' ? 'text-orange-600' : 'text-slate-400'}`}
+          >
+            <Bell className="w-5 h-5" />
+            <span>오늘의 비서</span>
+          </button>
+          <button
+            onClick={() => setActiveTab('customers')}
+            className={`py-3 flex flex-col items-center gap-1 text-xs font-bold ${activeTab === 'customers' ? 'text-orange-600' : 'text-slate-400'}`}
+          >
+            <Users className="w-5 h-5" />
+            <span>고객 마스터 DB</span>
+          </button>
+          <button
+            onClick={() => setActiveTab('todos')}
+            className={`py-3 flex flex-col items-center gap-1 text-xs font-bold ${activeTab === 'todos' ? 'text-orange-600' : 'text-slate-400'}`}
+          >
+            <ClipboardList className="w-5 h-5" />
+            <span>상담 및 투두</span>
+          </button>
+        </div>
+      </nav>
+
+      {/* 연락처 가져오기 모달 (자동 필터 vs 수동 선택 분리) */}
+      {showImportModal && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-3xl w-full max-w-lg p-6 space-y-4 my-8">
+            <h3 className="font-extrabold text-lg text-slate-900 flex items-center gap-2">
+              <Contact className="w-5 h-5 text-orange-500" />
+              연락처 가져오기
+            </h3>
+
+            {/* 1. 키워드 자동 추출 섹션 */}
+            <div className="bg-orange-50/70 border border-orange-200 p-4 rounded-2xl space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-extrabold text-orange-900 flex items-center gap-1">
+                  <Sparkles className="w-4 h-4 text-orange-500" />
+                  방법 ① 키워드 포함 연락처 자동 추출
+                </span>
+                <input
+                  type="text"
+                  value={filterKeyword}
+                  onChange={(e) => setFilterKeyword(e.target.value)}
+                  placeholder="예: 고객님"
+                  className="px-3 py-1 rounded-xl border border-orange-300 bg-white font-bold text-orange-600 w-28 text-right text-xs"
+                />
+              </div>
+
+              <label className="flex items-center gap-2 text-[11px] text-slate-600 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={stripKeyword}
+                  onChange={(e) => setStripKeyword(e.target.checked)}
+                  className="rounded text-orange-500"
+                />
+                <span>저장할 때 이름에서 <strong>'{filterKeyword}'</strong> 호칭은 자동으로 떼고 깔끔하게 등록</span>
+              </label>
+
+              <button
+                type="button"
+                onClick={() => openDeviceContacts('keyword')}
+                className="w-full py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold shadow-sm"
+              >
+                ✨ 전체 연락처에서 '{filterKeyword}' 포함 자동 걸러내기 (갤럭시 Chrome)
+              </button>
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                ※ 주소록 창이 열리면 오른쪽 위 <strong>[전체 선택] → [완료]</strong>만 누르세요. <strong>'{filterKeyword}'</strong>가 들어간 사람만 자동으로 쏙 골라냅니다.
+              </p>
+            </div>
+
+            {/* 2. 수동 직접 선택 섹션 */}
+            <div className="bg-slate-50 border border-slate-200 p-4 rounded-2xl space-y-2">
+              <p className="text-xs font-extrabold text-slate-800 flex items-center gap-1">
+                <UserCheck className="w-4 h-4 text-emerald-600" />
+                방법 ② 내 연락처에서 직접 골라 수동 등록
+              </p>
+              <button
+                type="button"
+                onClick={() => openDeviceContacts('manual')}
+                className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+              >
+                👆 주소록에서 내가 체크한 사람 그대로 가져오기
+              </button>
+            </div>
+
+            {/* 3. 아이폰 단축어 / .vcf 파일 섹션 */}
+            <div className="space-y-2 pt-2 border-t border-slate-100">
+              <p className="text-xs font-bold text-slate-700">방법 ③ 아이폰(iOS) 단축어 붙여넣기 / .vcf 파일</p>
+              <textarea
+                rows={2}
+                value={pasteText}
+                onChange={(e) => setPasteText(e.target.value)}
+                placeholder="아이폰 단축어 복사 텍스트 붙여넣기 (예: 홍길동 고객님 / 010-1234-5678)"
+                className="w-full p-2.5 rounded-xl border border-slate-200 text-xs"
+              />
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={handleParsePastedText}
+                  className="flex-1 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold"
+                >
+                  붙여넣기 추출
+                </button>
+                <label className="flex-1 py-2 rounded-xl bg-slate-200 text-slate-800 text-xs font-bold text-center cursor-pointer">
+                  .vcf 파일 선택
+                  <input type="file" accept=".vcf,text/vcard" onChange={handleVcfFileUpload} className="hidden" />
+                </label>
+              </div>
+            </div>
+
+            {/* 추출 결과 미리보기 및 일괄 저장 */}
+            {parsedContacts.length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-slate-200">
+                <div className="flex items-center justify-between text-xs font-bold">
+                  <span className="text-slate-700">등록 대기 명단 ({parsedContacts.filter(c => c.selected).length}명 선택됨)</span>
+                  <span className="text-slate-400">기존 고객 자동 제외</span>
+                </div>
+                <div className="max-h-40 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl">
+                  {parsedContacts.map((item, idx) => (
+                    <label key={idx} className="flex items-center justify-between px-3 py-2 text-xs hover:bg-slate-50 cursor-pointer">
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={item.selected}
+                          onChange={() => {
+                            const copy = [...parsedContacts];
+                            copy[idx].selected = !copy[idx].selected;
+                            setParsedContacts(copy);
+                          }}
+                        />
+                        <span className="font-bold text-slate-900">{item.cleanName}</span>
+                        <span className="text-slate-500">{item.phone}</span>
+                      </div>
+                      {item.isDuplicate && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200 text-slate-600">이미 등록됨</span>
+                      )}
+                    </label>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  disabled={importing}
+                  onClick={handleConfirmBatchImport}
+                  className="w-full py-3 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-sm font-bold shadow"
+                >
+                  {importing ? '저장 중...' : `선택한 ${parsedContacts.filter(c => c.selected).length}명 DB에 일괄 저장하기`}
+                </button>
+              </div>
+            )}
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => setShowImportModal(false)}
+                className="px-4 py-2 rounded-xl bg-slate-100 text-xs font-bold text-slate-600"
+              >
+                닫기
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 고객 등록/수정 모달 */}
+      {showCustomerModal && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-3xl w-full max-w-lg p-6 space-y-4 my-8">
+            <h3 className="font-extrabold text-lg text-slate-900">
+              {editingCustomer ? '고객 정보 수정' : '신규 고객 등록'}
+            </h3>
+            <form onSubmit={handleSaveCustomer} className="space-y-3 text-sm">
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">관리번호</label>
+                  <input name="manage_code" defaultValue={editingCustomer?.manage_code || `C${String(customers.length + 1).padStart(3, '0')}`} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">구분</label>
+                  <select name="status" defaultValue={editingCustomer?.status || '미체결'} className="w-full px-3 py-2 rounded-xl border border-slate-200">
+                    <option value="체결">체결</option>
+                    <option value="미체결">미체결</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">고객 성명 *</label>
+                  <input name="name" required defaultValue={editingCustomer?.name || ''} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">연락처</label>
+                  <input name="phone" defaultValue={editingCustomer?.phone || ''} placeholder="010-0000-0000" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">생년월일 (6자리/8자리)</label>
+                  <input name="birth_raw" defaultValue={editingCustomer?.birth_raw || ''} placeholder="예: 671202 또는 1967-12-02" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">주소</label>
+                <input name="address" defaultValue={editingCustomer?.address || ''} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">가족 사항 및 성향</label>
+                  <input name="family_note" defaultValue={editingCustomer?.family_note || ''} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">질병 및 병력 이력</label>
+                  <input name="medical_history" defaultValue={editingCustomer?.medical_history || ''} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">계약 체결일</label>
+                  <input type="date" name="contract_date" defaultValue={editingCustomer?.contract_date || ''} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">자동차보험 만기일</label>
+                  <input type="date" name="car_expiry_date" defaultValue={editingCustomer?.car_expiry_date || ''} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">LMS 수신 동의일</label>
+                  <input type="date" name="lms_consent_date" defaultValue={editingCustomer?.lms_consent_date || ''} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">마지막 접촉일</label>
+                  <input type="date" name="last_contact_date" defaultValue={editingCustomer?.last_contact_date || baseDate} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3">
+                <button type="button" onClick={() => setShowCustomerModal(false)} className="px-4 py-2.5 rounded-xl bg-slate-100 font-bold text-slate-600">
+                  취소
+                </button>
+                <button type="submit" className="px-5 py-2.5 rounded-xl bg-orange-500 text-white font-bold">
+                  저장하기
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 상담 및 투두 등록 모달 */}
+      {showTodoModal && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-md p-6 space-y-4">
+            <h3 className="font-extrabold text-lg text-slate-900">상담 및 후속 Action Item 등록</h3>
+            <form onSubmit={handleSaveTodo} className="space-y-3 text-sm">
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">고객 성명 *</label>
+                  <input name="customer_name" required list="customer-names" placeholder="이름 입력 또는 선택" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+                  <datalist id="customer-names">
+                    {customers.map((c) => <option key={c.id} value={c.name} />)}
+                  </datalist>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">상담 유형</label>
+                  <select name="consult_type" className="w-full px-3 py-2 rounded-xl border border-slate-200">
+                    <option value="보장분석">보장분석</option>
+                    <option value="가입설계">가입설계</option>
+                    <option value="기체결 리모델링">기체결 리모델링</option>
+                    <option value="보험금 청구">보험금 청구</option>
+                    <option value="자동차보험">자동차보험</option>
+                    <option value="안부/터치">안부/터치</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">상담일자</label>
+                  <input type="date" name="consult_date" defaultValue={baseDate} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">실행 예정일 (알림 D-Day) *</label>
+                  <input type="date" name="due_date" required defaultValue={addDaysStr(baseDate, 1)} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">상담 내용 및 특이사항</label>
+                <textarea name="notes" rows={2} placeholder="예: 3·1·1 조건 뇌심 및 간병인 설계안 제안" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">다음 해야 할 일 (Action Item) *</label>
+                <input name="action_item" required placeholder="예: 비교 제안서 출력 및 방문 리마인드 연락" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setShowTodoModal(false)} className="px-4 py-2.5 rounded-xl bg-slate-100 font-bold text-slate-600">
+                  취소
+                </button>
+                <button type="submit" className="px-5 py-2.5 rounded-xl bg-orange-500 text-white font-bold">
+                  등록하기
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 맞춤 안내 문자 모달 */}
+      {smsTarget && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-md p-6 space-y-4">
+            <h3 className="font-extrabold text-lg text-slate-900">{smsTarget.name}님 맞춤 안내 문자</h3>
+            <div className="flex flex-wrap gap-1.5">
+              {['안부', '생일', '보장요약', '자차만기', 'LMS동의'].map((type) => (
+                <button
+                  key={type}
+                  onClick={() => setSmsType(type)}
+                  className={`px-3 py-1 rounded-full text-xs font-bold ${smsType === type ? 'bg-orange-500 text-white' : 'bg-slate-100 text-slate-600'}`}
+                >
+                  {type}
+                </button>
+              ))}
+            </div>
+            <textarea
+              readOnly
+              rows={5}
+              value={getSmsText()}
+              className="w-full p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-sm leading-relaxed"
+            />
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setSmsTarget(null)} className="px-4 py-2.5 rounded-xl bg-slate-100 font-bold text-slate-600">
+                닫기
+              </button>
+              <button
+                onClick={() => {
+                  navigator.clipboard.writeText(getSmsText());
+                  setCopiedSms(true);
+                  setTimeout(() => setCopiedSms(false), 2000);
+                }}
+                className="flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-slate-900 text-white font-bold"
+              >
+                {copiedSms ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                <span>{copiedSms ? '복사 완료!' : '문자 내용 복사'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
