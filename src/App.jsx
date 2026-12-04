@@ -7,6 +7,9 @@ import {
   Search, Trash2, Edit3, LogOut, Copy, Check, Send, RefreshCw, Contact, Sparkles, UserCheck
 } from 'lucide-react';
 
+// 앱 버전 관리 (수정할 때마다 여기 숫자만 올리면 상단 헤더에 자동 반영됨)
+const APP_VERSION = 'v1.2';
+
 // 날짜 계산 유틸
 function diffDays(targetStr, baseStr) {
   if (!targetStr || !baseStr) return null;
@@ -170,7 +173,7 @@ export default function App() {
   // 기기 연락처 선택창 호출 공통 함수 (mode: 'keyword' | 'manual')
   const openDeviceContacts = async (mode) => {
     if (!('contacts' in navigator && 'ContactsManager' in window)) {
-      alert('현재 브라우저(아이폰 Safari 등)에서는 주소록 직접 열기가 제한됩니다.\n아래 [방법 ② 아이폰 단축어] 또는 [방법 ③ .vcf 파일 선택]을 이용해 주세요!');
+      alert('현재 브라우저(아이폰 Safari 등)에서는 주소록 직접 열기가 제한됩니다.\n아래 [방법 ③ 아이폰 단축어 / .vcf 파일]을 이용해 주세요!');
       return;
     }
     try {
@@ -207,14 +210,13 @@ export default function App() {
         };
       });
 
-      // manual 모드면 키워드 필터 없이 선택한 전원 그대로 통과
       processContactList(mapped, mode === 'keyword');
     } catch (err) {
       alert('연락처 불러오기 오류: ' + err.message);
     }
   };
 
-  // [아이폰/PC] .vcf 파일 업로드 처리 (키워드 필터 자동 적용)
+  // [아이폰/PC] .vcf 파일 업로드 처리
   const handleVcfFileUpload = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -242,7 +244,7 @@ export default function App() {
     processContactList(list, true);
   };
 
-  // 연락처 리스트 가공 및 중복 체크 (useKeywordFilter: true면 키워드 필터 적용, false면 수동 전원 통과)
+  // 연락처 리스트 가공 및 중복 체크
   const processContactList = (rawList, useKeywordFilter) => {
     const kw = filterKeyword.trim();
     const existingPhones = new Set(customers.map((c) => (c.phone || '').replace(/[^0-9]/g, '')).filter(Boolean));
@@ -267,7 +269,7 @@ export default function App() {
 
     setParsedContacts(filtered);
     if (filtered.length === 0) {
-      alert(`가져온 ${rawList.length}건 중 '${kw}' 단어가 포함된 연락처가 없습니다.\n직접 고른 연락처를 그대로 넣으려면 [수동 선택] 버튼을 이용해 주세요.`);
+      alert(`가져온 ${rawList.length}건 중 '${kw}' 단어가 포함된 연락처가 없습니다.\n직접 고른 연락처를 그대로 넣으려면 [방법 ② 수동 등록] 버튼을 이용해 주세요.`);
     }
   };
 
@@ -477,7 +479,10 @@ export default function App() {
           <div className="flex items-center gap-3 mb-6">
             <div className="w-12 h-12 rounded-2xl bg-orange-500 text-white font-black flex items-center justify-center text-lg">SFP</div>
             <div>
-              <h1 className="text-xl font-extrabold text-slate-900">오늘의 비서 CRM</h1>
+              <div className="flex items-center gap-2">
+                <h1 className="text-xl font-extrabold text-slate-900">오늘의 비서 CRM</h1>
+                <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-mono text-[11px] font-bold">{APP_VERSION}</span>
+              </div>
               <p className="text-xs text-slate-500">PC · 아이폰 · 갤럭시 실시간 동기화 & 자동 알림</p>
             </div>
           </div>
@@ -543,9 +548,12 @@ export default function App() {
 
       <header className="bg-slate-900 text-white sticky top-0 z-30 shadow-md">
         <div className="max-w-5xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
             <span className="px-2.5 py-1 rounded-lg bg-orange-500 font-black text-xs tracking-wider">SFP CRM</span>
-            <h1 className="font-bold text-base sm:text-lg">오늘의 비서 대시보드</h1>
+            <h1 className="font-bold text-base sm:text-lg">오늘의 비서</h1>
+            <span className="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-orange-400 font-mono text-[11px] font-bold">
+              {APP_VERSION}
+            </span>
           </div>
 
           <div className="flex items-center gap-2">
@@ -1005,7 +1013,7 @@ export default function App() {
         </div>
       </nav>
 
-      {/* 연락처 가져오기 모달 (자동 필터 vs 수동 선택 분리) */}
+      {/* 연락처 가져오기 모달 */}
       {showImportModal && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-3xl w-full max-w-lg p-6 space-y-4 my-8">
@@ -1014,7 +1022,6 @@ export default function App() {
               연락처 가져오기
             </h3>
 
-            {/* 1. 키워드 자동 추출 섹션 */}
             <div className="bg-orange-50/70 border border-orange-200 p-4 rounded-2xl space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-extrabold text-orange-900 flex items-center gap-1">
@@ -1052,7 +1059,6 @@ export default function App() {
               </p>
             </div>
 
-            {/* 2. 수동 직접 선택 섹션 */}
             <div className="bg-slate-50 border border-slate-200 p-4 rounded-2xl space-y-2">
               <p className="text-xs font-extrabold text-slate-800 flex items-center gap-1">
                 <UserCheck className="w-4 h-4 text-emerald-600" />
@@ -1067,7 +1073,6 @@ export default function App() {
               </button>
             </div>
 
-            {/* 3. 아이폰 단축어 / .vcf 파일 섹션 */}
             <div className="space-y-2 pt-2 border-t border-slate-100">
               <p className="text-xs font-bold text-slate-700">방법 ③ 아이폰(iOS) 단축어 붙여넣기 / .vcf 파일</p>
               <textarea
@@ -1092,7 +1097,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* 추출 결과 미리보기 및 일괄 저장 */}
             {parsedContacts.length > 0 && (
               <div className="space-y-2 pt-2 border-t border-slate-200">
                 <div className="flex items-center justify-between text-xs font-bold">
